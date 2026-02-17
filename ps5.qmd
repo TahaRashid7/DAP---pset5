@@ -1,0 +1,615 @@
+---
+title: "CTA Service Cuts Problem Set 5"
+author: Taha Rashid
+format:
+  pdf:
+    include-in-header:
+      text: |
+        % Enable wrapping for Pandoc code blocks in PDF
+        \usepackage{fvextra}
+        \usepackage{float}
+        \usepackage{makecell}
+        \usepackage{booktabs}
+        \DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,commandchars=\\\{\}}
+editor: source
+execute-dir: project
+execute: 
+    echo: true
+---
+
+
+# PS5 -- data cleaning, spatial and visualizing the equity-efficiency tradeoff
+
+Due Sat Feb 14 at 5:00PM Central.
+
+"This submission is my work alone and complies with the 30538 integrity policy." Add your initials to indicate your agreement: TBR
+
+Before you begin this problem set, please rename `ps5_template.qmd` as `ps5.qmd`.
+
+Knit your completed solution `ps5.qmd` to make `ps5.pdf`. Push both `ps5.qmd` and `ps5.pdf` to your Github classroom repo. 
+
+The data files for PS5 are available [here](https://uchicago.box.com/s/hqcohbiu3jbgacsprwkncied2axqkazz).
+Download the data files to your repo to complete the problem set. Add the data folder to `.gitignore` so the large data files are not pushed to the repo. 
+
+```{python}
+# setup
+import geopandas as gpd
+import os
+from os.path import join
+import altair as alt
+import pandas as pd
+import numpy as np
+import time
+
+import warnings 
+warnings.filterwarnings('ignore')
+alt.renderers.enable("png")
+alt.data_transformers.disable_max_rows()
+
+data_path = 'data/external'
+
+# improve graph resolution
+import tempfile 
+from IPython.display import SVG, display, Image
+import vl_convert as vlc
+
+def display_altair_png(chart, scale=2):
+    """
+    Render an Altair chart to a PNG and display it inline.
+
+    Parameters
+    ----------
+    chart : altair.Chart
+        Altair chart object to render.
+    scale : int, optional
+        Resolution scaling factor for the PNG (default = 2). Use scale=2 for standard slides. Use scale = 3–4 for dense figures or PDF exports.
+    """
+    png_bytes = vlc.vegalite_to_png(chart.to_dict(), scale=scale)
+
+    # Write to a temporary PNG file and display
+    with tempfile.NamedTemporaryFile(suffix=".png") as tmp:
+        tmp.write(png_bytes)
+        tmp.flush()
+        display(Image(filename=tmp.name))
+```
+
+## **Problem 1 -- how well-utilized is each route?**
+\
+We would like to hear how you used AI (if at all) on this section. Where did you find it useful/not useful? We are asking for knowledge-sharing purposes; your answer will not impact your grade on the assignment.
+\
+Answer:
+\
+### Part a -- number of scheduled vehicle trips
+
+```{python}
+
+data_path = "/Users/taharashid/Library/CloudStorage/OneDrive-HigherEducationCommission/UChicago/Courses/5. Winter 2026/1. Data Visualizations/PSets/ps5-TahaRashid7/data/external"
+
+trips_df = pd.read_csv(os.path.join(data_path, "trips.txt"))
+routes_df = pd.read_csv(os.path.join(data_path, "routes.txt"))
+
+trips_df.head()
+
+
+```
+
+```{python}
+routes_df.head()
+
+```
+
+```{python}
+trip_counts = trips_df.groupby('route_id').size().reset_index(name='trip_count')
+
+display(trip_counts)
+```
+
+```{python}
+# Merge the dataframes
+routes_w_trips = pd.merge(routes_df, trip_counts, on='route_id', how='left')
+
+# Fill missing trip counts with 0
+routes_w_trips['trip_count'] = routes_w_trips['trip_count'].fillna(0)
+```
+
+```{python}
+# Check the final row count
+print(f"Total rows in routes_w_trips: {len(routes_w_trips)}")
+
+# Number of routes in the master list
+num_scheduled_routes = routes_df['route_id'].nunique()
+
+# Number of routes that actually had trips
+num_active_trips = trips_df['route_id'].nunique()
+
+print(f"Routes in routes.txt: {num_scheduled_routes}")
+print(f"Routes with actual trips in trips.txt: {num_active_trips}")
+```
+
+```{python}
+# Count how many routes have zero scheduled trips
+inactive_routes_count = len(routes_w_trips[routes_w_trips['trip_count'] == 0])
+
+print(f"Number of routes with zero scheduled trips: {inactive_routes_count}")
+
+# Final confirmation of total routes
+print(f"Total routes in final dataframe: {len(routes_w_trips)}")
+
+```
+
+
+
+
+
+### Part b -- number of passenger trips
+
+
+```{python}
+#| echo: true
+
+def read_passengers_df():
+    trains_file = join(data_path, "train_passengers.csv")
+    buses_file = join(data_path, "bus_passengers.csv")
+    
+    # Load trips
+    train_passengers_df = pd.read_csv(trains_file)
+    print("Number of train passenger trips: ",len(train_passengers_df))
+    bus_passengers_df = pd.read_csv(buses_file)
+    print("Number of bus passenger trips: ", len(bus_passengers_df))
+    
+    passengers_df = pd.concat([train_passengers_df, bus_passengers_df], ignore_index=True)
+    passengers_df.drop(columns=['mode_type'], inplace=True)
+    print("Total number of passenger trips: ",len(passengers_df))
+    return passengers_df
+    
+    
+def calculate_passenger_counts(passengers_df):
+    passenger_count_df = (
+        passengers_df.groupby("line_string", as_index=False, sort=False).agg(
+            passenger_count=("line_string", "size")
+        )
+    )
+    return passenger_count_df
+    
+passengers_df = read_passengers_df()
+
+```
+
+```{python}
+#| echo: true
+
+def read_passengers_df():
+    bus_df = pd.read_csv(os.path.join(data_path, "bus_passengers.csv"))
+    train_df = pd.read_csv(os.path.join(data_path, "train_passengers.csv"))
+    passengers_df = pd.concat([bus_df, train_df], ignore_index=True)
+    return passengers_df
+
+
+def calculate_passenger_counts(passengers_df):
+    passenger_count_df = (
+        passengers_df
+        .groupby("line_string", as_index=False)
+        .agg(passenger_count=("line_string", "size"))
+    )
+    return passenger_count_df
+
+
+def calculate_trip_counts():
+    trip_counts = trips_df["route_id"].value_counts().reset_index(name="trip_count")
+    routes_w_trips = routes_df.merge(trip_counts, on="route_id", how="left")
+    routes_w_trips["trip_count"] = routes_w_trips["trip_count"].fillna(0).astype(int)
+    return routes_w_trips
+
+
+def calculate_utilization_rates(passengers_df):
+    line_string_rename = {
+        "Brown": "Brn",
+        "Green": "G",
+        "Orange": "Org",
+        "Purple": "P",
+        "Yellow": "Y",
+        "5": "N5",
+    }
+    passengers_df = passengers_df.copy()
+    passengers_df["line_string"] = passengers_df["line_string"].replace(
+        line_string_rename
+    )
+
+    passenger_count_df = calculate_passenger_counts(passengers_df)
+    trips_count_df = calculate_trip_counts()
+
+    utilization_df = (
+        trips_count_df[["route_id", "trip_count", "route_long_name"]]
+        .merge(
+            passenger_count_df,
+            how="inner",
+            left_on="route_id",
+            right_on="line_string",
+        )
+    )
+
+    utilization_df["utilization_rate"] = (
+        utilization_df["passenger_count"] / utilization_df["trip_count"]
+    )
+
+    return utilization_df
+
+
+```
+
+```{python}
+#| echo: true
+
+passengers_df = read_passengers_df()
+utilization_df = calculate_utilization_rates(passengers_df)
+
+```
+
+
+
+
+## Problem 2 -- which routes have the lowest utilization? (efficiency)
+\
+We would like to hear how you used AI (if at all) on this section. Where did you find it useful/not useful? We are asking for knowledge-sharing purposes; your answer will not impact your grade on the assignment.
+\
+Answer: to figure out how to sort data to get the 40th percentile of utilization, I used Gemini to find out how to calculate weighted quantiles in Python. I found it useful for finding the right function and syntax to do this calculation.
+\
+```{python}
+#| echo: true
+
+def weighted_quantile(values, weights, q):
+    sorter = np.argsort(values)
+    values = np.asarray(values)[sorter]
+    weights = np.asarray(weights)[sorter]
+
+    cumsum = weights.cumsum()
+    cutoff = q * weights.sum()
+    p_value = values[cumsum >= cutoff][0]
+
+    return p_value
+
+```
+
+```{python}
+def make_simple_hist(df, p40):
+    chart = alt.Chart(df).transform_calculate(
+        util_capped="datum.utilization_rate > 40 ? 40 : datum.utilization_rate"
+    ).transform_bin(
+        ["util_bin", "util_bin_end"],
+        field="util_capped",
+        bin=alt.Bin(extent=[0, 41], step=1)
+    ).mark_bar().encode(
+        x=alt.X(
+            "util_bin:Q",
+            title="Utilization Rate",
+            scale=alt.Scale(domain=[0, 41], nice=False),
+            axis=alt.Axis(
+                values=list(range(0, 41, 5)),
+                labelExpr="datum.value == 40 ? '40+' : datum.value"
+            )
+        ),
+        x2="util_bin_end:Q",
+        y=alt.Y("sum(trip_count):Q", title="Number of Trips"),
+        color=alt.condition(
+            alt.datum.util_bin < p40,
+            alt.value("red"),
+            alt.value("lightgray"),
+        )
+    ).properties(
+        width=600,
+        height=400,
+        title="Trip Distribution by Utilization Rate",
+    )
+    return chart
+
+
+# compute the 40th percentile and plot
+p40_utilization = weighted_quantile(
+    utilization_df["utilization_rate"],
+    utilization_df["trip_count"],
+    0.40,
+)
+simple_hist = make_simple_hist(utilization_df, p40_utilization)
+display_altair_png(simple_hist)
+
+```
+
+
+```{python}
+# Sort by utilization rate and look at the bottom 5
+lowest_utilization = utilization_df.sort_values("utilization_rate", ascending=True).head(5)
+display_low_util = (lowest_utilization[['route_id', 'route_long_name', 'utilization_rate',
+'trip_count', 'passenger_count']])
+
+display(display_low_util)
+
+```
+
+
+## Problem 3 -- income of riders on each route (equity)
+\
+We would like to hear how you used AI (if at all) on this section. Where did you find it useful/not useful? We are asking for knowledge-sharing purposes; your answer will not impact your grade on the assignment.
+\
+Answer:
+\
+### **Part a.**
+
+
+```{python}
+print(passengers_df.columns)
+```
+
+```{python}
+#| eval: false
+#| echo: true
+
+def rider_income_calc(passengers_df, tracts_path):
+    tracts = gpd.read_file(tracts_path)
+    
+    # Convert the passenger stops to a GeoDataFrame using the correct column names
+    passengers_gdf = gpd.GeoDataFrame(
+        passengers_df, 
+        geometry=gpd.points_from_xy(passengers_df.start_lon, passengers_df.start_lat),
+        crs="EPSG:4326" 
+    )
+    # Align the CRS
+    passengers_gdf = passengers_gdf.to_crs(tracts.crs)
+    
+    # Perform spatial join
+    passengers_inc_df = gpd.sjoin(passengers_gdf, tracts, predicate="within", how="left")
+    
+    return passengers_inc_df
+
+```
+
+
+```{python}
+
+def rider_income_calc(passengers_df):
+    tracts_path = join(data_path, "illinois_tract_income/illinois_tract_income.shp")
+    tracts = gpd.read_file(tracts_path)
+    
+    # Preparation: Drop missing coords and use only trip starts (order == 1) 
+    psgrs = passengers_df.copy()
+    psgrs = psgrs[pd.notna(psgrs['start_lat']) & pd.notna(psgrs['start_lon'])]
+    subtrip_1 = psgrs.loc[psgrs["order"].eq(1)]
+    
+    # Deduplicate: Find unique lat-longs (expect 353 points) 
+    unique_coords = subtrip_1[["start_lat", "start_lon"]].drop_duplicates().reset_index(drop=True)
+    
+    # Create GeoDataFrame and project to Match Census CRS 
+    unique_points = gpd.GeoDataFrame(
+        unique_coords, 
+        geometry=gpd.points_from_xy(unique_coords["start_lon"], unique_coords["start_lat"]),
+        crs="EPSG:4326"
+    ).to_crs(tracts.crs)
+    
+    # Spatial Join 
+    # 'ASQPE001' is the Census column for Median Household Income 
+    unique_joined = gpd.sjoin(unique_points, tracts, how="left", predicate="within")
+    
+    # Map attributes back to all trips by coordinate match 
+    psgrs_inc = psgrs.merge(
+        unique_joined[["start_lat", "start_lon", "ASQPE001"]], 
+        on=["start_lat", "start_lon"], 
+        how="left"
+    )
+    
+    # Convert income to numeric and remove placeholders (like O'Hare's -666...)
+    psgrs_inc["income"] = pd.to_numeric(psgrs_inc["ASQPE001"], errors="coerce")
+    return psgrs_inc[psgrs_inc["income"] > 0]
+
+```
+
+```{python}
+
+passengers_inc_df = rider_income_calc(passengers_df)
+
+# Assign 5 equal-sized groups (Quintiles 1-5) 
+passengers_inc_df["income_quintile"] = pd.qcut(
+    passengers_inc_df["income"], 
+    q=5, 
+    labels=False, 
+    duplicates="drop"
+).add(1).astype("Int64")
+
+# Diagnostics to verify the counts
+print(passengers_inc_df["income_quintile"].value_counts().sort_index())
+```
+
+
+### **Part b.**
+
+```{python}
+#| eval: false
+#| echo: true
+
+
+def calculate_passenger_counts_quintile(passengers_inc_df):
+    # Calculate overall median income and total passengers per route
+    total_counts = (
+        passengers_inc_df
+        .groupby("line_string", as_index=False, sort=False)
+        .agg(
+            median_income=("income", "median"),
+            passenger_count=("line_string", "size")
+        )
+    )
+
+    # Count passengers per route and income quintile 
+    by_quintile = (
+        passengers_inc_df
+        .groupby(["line_string", "income_quintile"], as_index=False, sort=False)
+        .size()
+        .rename(columns={"size": "count"})
+    )
+
+    # Pivot to wide format so each quintile (1-5) is a column 
+    by_quintile_wide = (
+        by_quintile
+        .pivot(index="line_string", columns="income_quintile", values="count")
+        .reindex(columns=range(1, 6), fill_value=0)
+        .fillna(0)
+        .astype(int)
+    )
+
+    # Rename columns for clarity 
+    by_quintile_wide.columns = [f"passengers_q{int(c)}" for c in by_quintile_wide.columns]
+    
+    # Merge totals with the quintile breakdowns
+    return total_counts.merge(by_quintile_wide.reset_index(), on="line_string", how="left")
+
+def calculate_utilization_rates_quintile(passengers_inc_df):
+    # Get passenger counts 
+    passenger_count_df = calculate_passenger_counts_quintile(passengers_inc_df)
+    
+    # Get trip counts from your existing function 
+    trips_count_df = calculate_trip_counts()
+    
+    # Merge and calculate rates 
+    util_df = trips_count_df[["route_id", "trip_count", "route_long_name"]].merge(
+        passenger_count_df, left_on="route_id", right_on="line_string", how="inner"
+    )
+    
+    # Overall rate
+    util_df["utilization_rate"] = util_df["passenger_count"] / util_df["trip_count"]
+    
+    # Rates per quintile 
+    for q in range(1, 6):
+        util_df[f"utilization_q{q}"] = util_df[f"passengers_q{q}"] / util_df["trip_count"]
+        
+    return util_df
+
+
+
+# Execute
+utilization_quintile_df = calculate_utilization_rates_quintile(passengers_inc_df)
+
+
+print(utilization_quintile_df[["route_id", "utilization_q1", "utilization_q5"]].head())
+    
+```
+
+
+## Problem 4
+\
+We would like to hear how you used AI (if at all) on this section. Where did you find it useful/not useful? We are asking for knowledge-sharing purposes; your answer will not impact your grade on the assignment.
+\
+Answer:
+\
+```{python}
+#| echo: true
+
+#| echo: true
+# (remove eval: false)
+
+# Calculate the median income for all riders on each route
+route_income_med = (
+    passengers_inc_df
+    .groupby("line_string", as_index=False)
+    .agg(median_rider_income=("income", "median"))
+)
+
+# Merge with the utilization data gathered in problem 2
+analysis_df = utilization_df.merge(
+    route_income_med,
+    left_on="route_id",
+    right_on="line_string",
+    how="inner",
+)
+
+# Create rankings for the decision matrix
+# Rank 1 for income = highest income (most "cut-able" from an equity standpoint)
+# Rank 1 for utilization = lowest usage (most "cut-able" from an efficiency standpoint)
+analysis_df["income_rank"] = analysis_df["median_rider_income"].rank(ascending=False)
+analysis_df["util_rank"] = analysis_df["utilization_rate"].rank(ascending=True)
+
+# Calculate combined score (60% equity / 40% efficiency)
+analysis_df["combined_score"] = (
+    0.6 * analysis_df["income_rank"] + 0.4 * analysis_df["util_rank"]
+)
+
+# Display the top 5 policy-relevant candidates for reduction
+final_candidates = analysis_df.sort_values("combined_score")
+print("=== Top 5 Candidates for Reduction (High Income, Low Usage) ===")
+print(
+    final_candidates[
+        ["route_long_name", "median_rider_income", "utilization_rate", "combined_score"]
+    ].head(5)
+)
+
+```
+
+
+```{python}
+def plot_utilization_vs_income(df, log_scale=False):
+    # Identify Top 3 candidates for cutting
+    highlight_names = [
+        "Laramie",
+        "University of Chicago Hospitals Express", 
+        "Clarendon/LaSalle Express"
+    ]
+    
+    df = df.copy()
+    df["highlight"] = df["route_long_name"].isin(highlight_names)
+    
+    # Axis titles and scale type
+    y_title = "Utilization Rate (reverse log scale)" if log_scale else "Utilization Rate"
+    y_scale = alt.Scale(type="log") if log_scale else alt.Scale()
+    
+    # Base scatter plot for all routes
+    base = alt.Chart(df[~df["highlight"]]).mark_circle(size=50, color="lightgray").encode(
+        x=alt.X("median_rider_income:Q", title="Median Rider Income ($)"),
+        y=alt.Y("utilization_rate:Q", title=y_title, scale=y_scale),
+        tooltip=["route_long_name", "median_rider_income", "utilization_rate"]
+    ).properties(width=600, height=400)
+    
+    # Create red points for the highlighted candidates we want to cut
+    highlight_pts = alt.Chart(df[df["highlight"]]).mark_circle(size=100, color="red").encode(
+        x=alt.X("median_rider_income:Q"),
+        y=alt.Y("utilization_rate:Q", scale=y_scale),
+        tooltip=["route_long_name", "median_rider_income", "utilization_rate"]
+    )
+    
+    # Add text labels for the highlighted routes
+    labels = alt.Chart(df[df["highlight"]]).mark_text(
+        align="left", dx=8, color="red", fontSize=11
+    ).encode(
+        x=alt.X("median_rider_income:Q"),
+        y=alt.Y("utilization_rate:Q", scale=y_scale),
+        text="route_long_name:N"
+    )
+    
+    # Add the 40th percentile efficiency cutoff line
+    cutoff_line = alt.Chart(pd.DataFrame({"y": [p40_utilization]})).mark_rule(
+        strokeDash=[5, 5], color="black"
+    ).encode(y="y:Q")
+    
+    return (base + highlight_pts + labels + cutoff_line).configure_view(strokeOpacity=0)
+
+# Plots
+
+# Version 1: Regular Scale
+plot_regular = plot_utilization_vs_income(analysis_df, log_scale=False)
+display_altair_png(plot_regular)
+
+# Version 2: Reverse Log Scale 
+plot_log = plot_utilization_vs_income(analysis_df, log_scale=True)
+display_altair_png(plot_log)
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
